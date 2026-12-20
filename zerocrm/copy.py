@@ -135,29 +135,26 @@ def icebreaker_from_hook(hook: dict | None, first: str, company: str,
       3. a light company line (never a generic compliment) -> the floor
     The LLM copy step (icebreaker_fn) replaces all of this with voice-perfect
     per-lead copy; this deterministic ladder is the floor, not the ceiling."""
-    them = company or "your team"
     if hook and hook.get("text"):
-        t = str(hook["text"]).strip().rstrip(".")
-        return f"Saw {them} is {t}."
-    line = _from_enrichment(candidate or {}, them)
-    if line:
-        return line
-    return f"Been looking at what {them} ships."
+        line = f"Saw you're {str(hook['text']).strip().rstrip('.')}."
+        if not third_person_hits(line, company):  # a hook naming them can't be spliced
+            return line
+    return _from_enrichment(candidate or {}) or "Been looking at what you ship."
 
 
-def _from_enrichment(candidate: dict, them: str) -> str | None:
+def _from_enrichment(candidate: dict) -> str | None:
     ce = candidate.get("company_enrichment") or {}
     gh = ce.get("github") or {}
     if gh.get("found") and gh.get("top_languages"):
-        return (f"Saw {them}'s GitHub, {gh.get('public_repos')} public repos, "
+        return (f"Saw your GitHub, {gh.get('public_repos')} public repos, "
                 f"mostly {gh['top_languages'][0]}.")
     techs = [t for t in (ce.get("technologies") or [])
              if any(k in str(t).lower() for k in _AI_TECH)]
     if techs:
-        return f"Saw {them} builds on {techs[0]}."
+        return f"Saw you build on {techs[0]}."
     kw = _pick_keyword(ce)
     if kw:
-        return f"Saw {them} does {kw.lower()} for clients."
+        return f"Saw you do {kw.lower()} for clients."
     return None
 
 
@@ -273,7 +270,23 @@ def _links(text: str) -> bool:
     return "http://" in low or "https://" in low or "www." in low
 
 
-def lint_copy(subject: str, icebreaker: str, first: str = "") -> list[str]:
+# The reader IS the company: an opener that names it or says "they" reads as a
+# mail merge. `them` is left out, it usually means tickets or clients.
+_THIRD_PERSON = re.compile(
+    r"\b(?:they|they're|their(?! own\b)|someone there)\b"
+    r"|^\s*(?:a|an|the|this)\s+(?:[\w-]+\s+){0,4}(?:shop|agency|company|firm|studio|team)\b",
+    re.IGNORECASE)
+
+
+def third_person_hits(text: str, company: str = "") -> list[str]:
+    hits = [m.group(0).strip() for m in _THIRD_PERSON.finditer(text.replace("\u2019", "'"))]
+    name = re.sub(r",?\s+(?:inc|llc|ltd|corp|gmbh)\.?$", "", clean_company(company), flags=re.IGNORECASE)
+    if name and re.search(rf"(?<!\w){re.escape(name)}(?!\w)", text, re.IGNORECASE):
+        hits.append(name)
+    return hits
+
+
+def lint_copy(subject: str, icebreaker: str, first: str = "", company: str = "") -> list[str]:
     """COLD per-lead icebreaker+subject rules (strict): short, no greeting, no
     links. Empty list == clean. Shared by the write-time guard, the draft-time
     fallback, and the lint-drafts gate."""
@@ -290,6 +303,8 @@ def lint_copy(subject: str, icebreaker: str, first: str = "") -> list[str]:
         v.append(f"slop: {s!r}")
     if first and re.match(rf"\s*{re.escape(first)}\s*[,:\-]", ice, re.IGNORECASE):
         v.append(f"opens with the lead's name ({first!r})")
+    for hit in third_person_hits(ice, company):
+        v.append(f"third person: {hit!r}")
     low = ice.lower()
     for tell in _CONDESCENSION:
         if tell in low:

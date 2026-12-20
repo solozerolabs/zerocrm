@@ -31,17 +31,20 @@ def test_sender_address_placeholder_is_loud_when_unset():
 def test_icebreaker_ladder_hook_then_enrichment_then_floor():
     # 1. research hook wins
     assert icebreaker_from_hook({"text": "hiring 3 senior eng"}, "Jane", "Acme") == \
-        "Saw Acme is hiring 3 senior eng."
+        "Saw you're hiring 3 senior eng."
+    # a hook that names the company would read as third person -> next rung
+    assert icebreaker_from_hook({"text": "known as Acme"}, "Jane", "Acme") == \
+        "Been looking at what you ship."
     # 2. no hook -> held enrichment (github > tech > keywords)
     gh = {"company_enrichment": {"github": {"found": True, "public_repos": 9,
                                             "top_languages": ["Go"]}}}
     assert "9 public repos" in icebreaker_from_hook(None, "Jane", "Acme", gh)
     tech = {"company_enrichment": {"technologies": ["Next.js", "AWS"]}}
-    assert "builds on Next.js" in icebreaker_from_hook(None, "Jane", "Acme", tech)
+    assert "you build on Next.js" in icebreaker_from_hook(None, "Jane", "Acme", tech)
     kw = {"company_enrichment": {"keywords": ["web development"]}}
-    assert "does web development for clients" in icebreaker_from_hook(None, "Jane", "Acme", kw)
-    # 3. nothing held -> floor, still company-specific, never generic praise
-    assert "Acme" in icebreaker_from_hook(None, "Jane", "Acme")
+    assert "you do web development for clients" in icebreaker_from_hook(None, "Jane", "Acme", kw)
+    # 3. nothing held -> floor, talks to the reader, never generic praise
+    assert icebreaker_from_hook(None, "Jane", "Acme") == "Been looking at what you ship."
 
 
 def test_clean_company_trims_marketing_suffixes():
@@ -111,13 +114,30 @@ def test_lint_copy_flags_each_violation_class():
     assert any("too long" in v for v in lint_copy("subj", "x " * 200))
 
 
+def test_lint_copy_flags_third_person():
+    from zerocrm.copy import lint_copy
+    for bad, company in [
+        ("3D Example builds sites for clients", "3D Example"),
+        ("examplebox runs app and web dev", "ExampleBox"),
+        ("crm integration is listed, so someone there is wiring it by hand", "Acme"),
+        ("a software development shop still routes quotes through forms", "Acme"),
+        ("example apps keeps server work close", "Example Apps Inc."),
+        ("azure work a coding agent could take off their plate", "Acme"),
+    ]:
+        assert any("third person" in v for v in lint_copy("subj", bad, "Jane", company)), bad
+    for good in ["building on React probably means small fixes pile up",
+                 "shipping for agencies means small bugs wait, nobody picks them up",
+                 "you could let agents clear small tickets on their own"]:
+        assert lint_copy("subj", good, "Jane", "Acme") == [], good
+
+
 def test_default_sequence_and_floor_are_lint_clean():
     from zerocrm.copy import lint_copy, icebreaker_from_hook, subject_hook
     # the deterministic floor (the safe fallback) must never itself fail lint
     cand = {"company_enrichment": {"technologies": ["Next.js"]}}
     ice = icebreaker_from_hook(None, "Jane", "Acme", cand)
     subj = subject_hook(cand, "Acme")
-    assert lint_copy(subj, ice, "Jane") == []
+    assert lint_copy(subj, ice, "Jane", "Acme") == []
 
 
 def test_strip_leading_name():

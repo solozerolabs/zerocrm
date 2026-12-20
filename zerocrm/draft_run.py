@@ -131,7 +131,7 @@ def lint_payload(kind: str, payload: dict) -> list[str]:
         lead = payload.get("lead") or {}
         cf = lead.get("custom_fields") or {}
         return lint_copy(cf.get("subject_hook", ""), cf.get("icebreaker", ""),
-                         lead.get("first_name", ""))
+                         lead.get("first_name", ""), lead.get("company_name", ""))
     if kind == "warm_reply":
         return lint_warm((payload.get("preview") or {}).get("body", ""))
     return []
@@ -319,7 +319,7 @@ def build_enroll_payload(candidate: dict, provider_ref: str | None, config: dict
         subj = subject_hook(candidate, company)
     # last-line defense: whatever the source, a lint failure drops BOTH to the
     # deterministic floor (clean by construction) so no bad pair is ever stored.
-    if lint_copy(subj, icebreaker, first):
+    if lint_copy(subj, icebreaker, first, company):
         icebreaker = icebreaker_from_hook(hook, first, company, candidate)
         subj = subject_hook(candidate, company)
     lead = {"email": candidate["email"], "first_name": first, "last_name": last,

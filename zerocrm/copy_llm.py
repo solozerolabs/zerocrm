@@ -28,7 +28,12 @@ _TASK = (
     "SUBJECT: a 2-5 word lowercase noun phrase naming the SAME specific thing the "
     "line below is about (no verbs, no greeting)\n"
     "ICEBREAKER: one sentence, under 20 words, that says something specific and true "
-    "about their company from the evidence\n\n"
+    "about their work from the evidence\n\n"
+    "{first} reads this line, so talk TO them with 'you' or 'your'. Never write the "
+    "company name, 'they', 'their', 'someone there' or 'a software shop'. Pick the "
+    "shape that fits the evidence: a plain observation, a short question, or what the "
+    "work costs you in time. Do not use the stock shape 'running X probably means "
+    "someone's still doing Y by hand'.\n\n"
     "Framing rules (strict): ++/-- gains framing, never a gotcha. Point at what they "
     "could gain or stop babysitting, never mock their stack or imply they're behind. "
     "No greeting, no name, no compliment, no links, no em dashes, no marketing words, "
@@ -63,7 +68,7 @@ def build_icebreaker_fn(voice_profile: str | None, rules: list[str] | None = Non
             raw = call(system, user)
         except Exception:  # noqa: BLE001 — any failure falls back to the floor
             return None
-        return _parse_and_lint(raw, first)
+        return _parse_and_lint(raw, first, company)
 
     return copy_fn
 
@@ -97,7 +102,7 @@ def _evidence(hook: dict | None, candidate: dict | None) -> str:
     return "\n".join(lines)
 
 
-def _parse_and_lint(raw: str | None, first: str) -> dict | None:
+def _parse_and_lint(raw: str | None, first: str, company: str = "") -> dict | None:
     """Parse the SUBJECT/ICEBREAKER lines, repair the name-leak, then lint. Any
     surviving violation -> None (the clean deterministic floor wins). This is the
     write-time enforcement layer: bad copy never reaches the DB."""
@@ -112,7 +117,7 @@ def _parse_and_lint(raw: str | None, first: str) -> dict | None:
         elif low.startswith("icebreaker:"):
             icebreaker = s.split(":", 1)[1].strip().strip('"').strip("'").strip()
     icebreaker = strip_leading_name(icebreaker, first)  # repair before judging
-    if lint_copy(subject, icebreaker, first):
+    if lint_copy(subject, icebreaker, first, company):
         return None
     return {"icebreaker": icebreaker, "subject": subject}
 

@@ -6,7 +6,7 @@ from zerocrm.copy_llm import build_icebreaker_fn
 _PROFILE = "Sid's voice: short, flat, factual."
 _GH = {"company_enrichment": {"github": {"found": True, "public_repos": 9,
                                          "top_languages": ["Go"]}}}
-_OK = "SUBJECT: your go repos\nICEBREAKER: saw acme ships 9 go repos before most agencies open source anything"
+_OK = "SUBJECT: your go repos\nICEBREAKER: saw you ship 9 go repos before most agencies open source anything"
 
 
 def _fn(reply, capture=None):
@@ -25,13 +25,13 @@ def test_off_without_profile_or_key():
 def test_clean_output_returns_subject_and_icebreaker():
     out = _fn(_OK)(None, "Jane", "Acme", _GH)
     assert out == {"subject": "your go repos",
-                   "icebreaker": "saw acme ships 9 go repos before most agencies open source anything"}
+                   "icebreaker": "saw you ship 9 go repos before most agencies open source anything"}
 
 
 def test_name_leak_is_repaired_not_rejected():
-    out = _fn("SUBJECT: your go repos\nICEBREAKER: Jane, saw acme ships 9 go repos")(
+    out = _fn("SUBJECT: your go repos\nICEBREAKER: Jane, saw you ship 9 go repos")(
         None, "Jane", "Acme", _GH)
-    assert out["icebreaker"] == "saw acme ships 9 go repos"  # 'Jane, ' stripped
+    assert out["icebreaker"] == "saw you ship 9 go repos"  # 'Jane, ' stripped
 
 
 def test_slop_output_falls_back():
@@ -44,8 +44,19 @@ def test_condescension_tell_falls_back():
         None, "Jane", "Acme", _GH) is None
 
 
+def test_third_person_falls_back():
+    for bad in ("acme ships 9 go repos", "their go repos need a hand"):
+        assert _fn(f"SUBJECT: your go repos\nICEBREAKER: {bad}")(None, "Jane", "Acme", _GH) is None
+
+
+def test_prompt_tells_the_model_to_address_the_reader():
+    seen = {}
+    _fn(_OK, seen)(None, "Jane", "Acme", _GH)
+    assert "talk TO them" in seen["user"] and "Jane reads this line" in seen["user"]
+
+
 def test_empty_subject_falls_back():
-    assert _fn("ICEBREAKER: saw acme ships go")(None, "Jane", "Acme", _GH) is None
+    assert _fn("ICEBREAKER: saw you ship go")(None, "Jane", "Acme", _GH) is None
 
 
 def test_error_falls_back():
