@@ -18,7 +18,8 @@ def _smartlead(reply_rows=None, already_campaigns=None):
         if "leads-statistics" in p:
             return httpx.Response(200, json={"data": reply_rows or []})
         if p.endswith("/leads/"):  # already_sent lookup
-            return httpx.Response(200, json={"campaign_ids": already_campaigns or []})
+            return httpx.Response(200, json={"lead_campaign_data": [
+                {"campaign_id": c} for c in already_campaigns or []]})
         if "/leads" in p:          # enroll
             return httpx.Response(200, json={"upload_count": 1})
         if p.endswith("/email-accounts/"):  # warmup gate, live once the date floor passed

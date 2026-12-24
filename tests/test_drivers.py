@@ -88,14 +88,45 @@ def test_smartlead_send_enrolls():
     assert calls["path"].endswith("/campaigns/77/leads")
 
 
+def _lookup(body):
+    return Smartlead(api_key="k", client=_client(lambda req: httpx.Response(200, json=body)))
+
+
+def _enroll_item(ref):
+    return {"item_no": 1, "payload": {"campaign_ref": ref, "lead": {"email": "a@x.com"}}}
+
+
 def test_smartlead_already_sent_checks_membership():
+    # the documented GET /leads/?email= shape: ids are numbers, our ref is text
+    s = _lookup({"id": 5, "email": "a@x.com",
+                 "lead_campaign_data": [{"campaign_id": 77}, {"campaign_id": 88}]})
+    assert s.already_sent(_enroll_item("77")) is True
+    assert s.already_sent(_enroll_item(77)) is True
+    assert s.already_sent(_enroll_item("99")) is False
+    assert _lookup({}).already_sent(_enroll_item("77")) is False  # unknown lead: 200 {}
+
+
+def test_smartlead_already_sent_refuses_a_shape_it_cannot_read():
+    with pytest.raises(KeyError):
+        _lookup({"id": 5, "email": "a@x.com"}).already_sent(_enroll_item("77"))
+
+
+def test_a_crash_after_enrolling_never_adds_the_lead_twice(engine, mk_item):
+    from zerocrm.executor import execute_item
+    enrolled = []
+
     def handler(req):
-        return httpx.Response(200, json={"campaign_ids": [77, 88]})
+        if req.method == "POST":
+            enrolled.append(1)
+            raise httpx.ReadTimeout("died after Smartlead took the lead")
+        return httpx.Response(200, json={"id": 5, "lead_campaign_data": [{"campaign_id": 77}]})
+
     s = Smartlead(api_key="k", client=_client(handler))
-    item = {"item_no": 1, "payload": {"campaign_ref": 77, "lead": {"email": "a@x.com"}}}
-    assert s.already_sent(item) is True
-    item["payload"]["campaign_ref"] = 99
-    assert s.already_sent(item) is False
+    n = mk_item(payload=_enroll_item("77")["payload"])
+    with pytest.raises(httpx.ReadTimeout):
+        execute_item(engine, n, s, "w1")
+    assert execute_item(engine, n, s, "w1") == "already_sent"
+    assert len(enrolled) == 1
 
 
 def test_smartlead_normalize_event_reply_bounce_only():

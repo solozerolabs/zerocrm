@@ -91,19 +91,21 @@ class Smartlead:
         return str(body.get("upload_count") or body.get("id") or "enrolled")
 
     def already_sent(self, item: dict) -> bool:
+        """Is the lead in its campaign already? An unknown lead is `{}` with a 200.
+        A found lead without `lead_campaign_data` raises: answering "no" to a shape
+        we can't read would add the lead a second time."""
         payload = item["payload"]
-        campaign_id = payload["campaign_ref"]
         email = payload["lead"]["email"]
         r = self._client.get(f"{BASE}/leads/", params=self._params(email=email))
         if r.status_code == 404:
             return False
         r.raise_for_status()
         lead = r.json()
-        # a lead already in this campaign carries it in its campaign associations
-        campaigns = lead.get("campaign_ids") or [
-            c.get("campaign_id") for c in lead.get("campaigns", [])
-        ]
-        return campaign_id in campaigns
+        if not lead:
+            return False
+        # Smartlead's ids are numbers; ours is the campaign row's text provider_ref
+        ref = str(payload["campaign_ref"])
+        return any(str(c["campaign_id"]) == ref for c in lead["lead_campaign_data"])
 
     # --- inbound event normalizer (shared by poll AND any future webhook) --
     # KISS: we ingest ONLY reply + bounce. Opens/clicks/sends would flood the
