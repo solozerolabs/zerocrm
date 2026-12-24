@@ -56,6 +56,18 @@ def test_digest_gate_holds_violating_drafts(engine, mk_item, monkeypatch):
     assert "synergy" not in body                     # the bad line itself never shown
 
 
+def test_digest_tells_the_operator_when_most_openers_share_a_phrase(engine, mk_item, monkeypatch):
+    import zerocrm.loop as loop
+    captured = {}
+    monkeypatch.setattr(loop, "send_digest",
+                        lambda subject, body, **kw: captured.update(body=body) or "<mid-2>")
+    items = [mk_item(status="draft", payload=_enroll_payload(f"{x} probably means small fixes wait"))
+             for x in ("react", "flutter", "php", "swift", "java")]
+    loop.send_pending_digest(engine, {"digest_to": "op@x.io", "digest_from": "op@x.io"})
+    assert "'probably means'" in captured["body"]
+    assert all(f"#{i}" in captured["body"] for i in items)  # told, not held
+
+
 def test_lint_warm_allows_links_and_greeting_but_not_slop():
     from zerocrm.copy import lint_warm
     assert lint_warm("Thanks Jane. Grab a time: https://book.syndai.ai") == []

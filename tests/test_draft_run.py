@@ -110,3 +110,30 @@ def test_recopy_falls_back_to_floor_when_no_fn(engine):
     with engine.connect() as conn:
         p = conn.execute(select(digest_item.c.payload)).scalar_one()
     assert "Next.js" in p["lead"]["custom_fields"]["icebreaker"]  # enrichment floor
+
+
+def test_recopy_points_leads_at_the_campaign_row_never_dry(engine):
+    from zerocrm.draft_run import recopy_drafts
+    draft_run(engine, CONFIG, ACTOR, seed_people=SEED)
+    with engine.begin() as conn:                       # the ref is set after the first drafts
+        conn.execute(campaign_t.update().values(provider_ref="77"))
+    recopy_drafts(engine, CONFIG)                      # CONFIG itself names no provider_ref
+    fresh = [{"email": "ann@example.com", "fields": {"full_name": "Ann Ray"},
+              "company_name": "Example", "company_domain": "example.com"}]
+    draft_run(engine, CONFIG, ACTOR, seed_people=fresh)
+    with engine.connect() as conn:
+        refs = [p["campaign_ref"] for p in conn.execute(select(digest_item.c.payload)).scalars()]
+    assert refs == ["77", "77", "77"]
+
+
+def test_lint_pending_drafts_names_a_phrase_most_of_the_batch_shares(engine):
+    from zerocrm.draft_run import lint_pending_drafts
+    seed = [{"email": f"p{i}@example.com", "fields": {"full_name": f"Pat {i}"},
+             "company_name": f"Shop {i}", "company_domain": f"shop{i}.example"} for i in range(5)]
+    lines = iter(["react probably means small fixes wait", "flutter probably means small bugs wait",
+                  "php probably means old tickets wait", "who picks up bugs after launch?",
+                  "what happens to small tickets in a busy week?"])
+    draft_run(engine, CONFIG, ACTOR, seed_people=seed, icebreaker_fn=lambda *a: next(lines))
+    bad = lint_pending_drafts(engine)
+    assert len(bad) == 3
+    assert all(v == ["most of the batch says 'probably means'"] for _, v in bad)

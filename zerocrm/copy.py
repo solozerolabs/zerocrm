@@ -2,16 +2,17 @@
 
 Two layers, matching how Smartlead actually works:
   1. default_sequence() — the CAMPAIGN-level template: 4 touches with widening
-     delays, merge tags, spintax (deliverability), one-click unsubscribe. Set
-     ONCE on the Smartlead campaign via smartlead.set_sequence.
+     delays and merge tags. Set ONCE on the Smartlead campaign via
+     smartlead.set_sequence.
   2. icebreaker_from_hook() — the PER-LEAD variable: one specific researched line
      that fills {{icebreaker}} in touch 1, so every send is un-templatable.
 
 Rules encoded here come from .claude/skills/sid-voice/playbooks/cold-email.md
 (the authority) + 2026 copy research: under-80-word touch 1, one claim/one proof/
-soft reply-CTA, beta-invite offer (not a sale), same-thread follow-ups that ADD
+soft reply-CTA, one small ask (not a sale), same-thread follow-ups that ADD
 (never "just following up"), day-0/3/8/18 cadence, breakup last, no links in cold
-touches, no open tracking, unsubscribe every send. Anti-slop: no em dashes, no
+touches, no open tracking, unsubscribe on every send (a campaign setting).
+Anti-slop: no em dashes, no
 "leverage/streamline/delve/seamless", no rule-of-three, contractions, lowercase,
 short varied sentences. The voice-perfect 1:1 rewrite is the LLM copy step
 (icebreaker_fn / the dogfood draft run) that reads the private voice profile.
@@ -20,9 +21,7 @@ short varied sentences. The voice-perfect 1:1 rewrite is the LLM copy step
 from __future__ import annotations
 
 import re
-
-# merge tags Smartlead fills per-lead; {{icebreaker}} is our per-lead custom field
-_UNSUB = "{{unsubscribe_link}}"
+from collections import Counter
 
 # widening cadence: day 0, 3, 8, 18 (breakup clusters late per cold-email.md)
 _DELAYS = [0, 3, 5, 10]
@@ -30,60 +29,35 @@ _DELAYS = [0, 3, 5, 10]
 
 def default_sequence(config: dict | None = None) -> list[dict]:
     """The 4-touch campaign template. `sender_address` (config) is CAN-SPAM
-    required; a missing one renders a loud placeholder so it can't ship unseen."""
+    required; a missing one renders a loud placeholder so it can't ship unseen.
+    No opt-out line in the bodies: Smartlead adds the link from the campaign's
+    own unsubscribe text, and {{unsubscribe_link}} in a body renders empty."""
     config = config or {}
-    addr = config.get("sender_address", "[POSTAL ADDRESS REQUIRED]")
-    foot = f"\n\nNot for you? {_UNSUB}\n{addr}"
-    # Register: lowercase SUBJECTS (the measured +21%), normal sentences in the
-    # body (AGENTS.md founder register: first person, stakes, real numbers).
+    foot = "\n\nSid\n\n" + config.get("sender_address", "[POSTAL ADDRESS REQUIRED]")
+    # The wording is what placement tests settled on (2026-12): a sales pitch in
+    # touch 1 went to Gmail Spam, this one small ask reached the Inbox.
     steps = [
-        {  # touch 1 — relevance hook + one claim + one proof + soft beta CTA
-            # subject is per-lead: a "[their-thing]" noun phrase custom field
+        {  # touch 1: the opener + one small ask. subject is a per-lead custom field
             "subject": "{{subject_hook}}",
-            "body": (
-                # framing is deliberately ++ / -- (gains), not +- / -+ (warnings):
-                # "turns a prompt into a PR" (++ more shipped), "no babysitting" +
-                # "hands back" (-- less of the bad). No "or else you lose X" warning.
-                "{{icebreaker}}\n\n"
-                "Syndai turns a prompt into a production ready PR, no babysitting the "
-                "agent. You ship more and get your hands back for the work only you "
-                "can do.\n\n"
-                "Solo founder, ex Meta staff eng. I'm giving a handful of agencies "
-                "free credits to run it on their own repos before launch.\n\n"
-                # soft try-it offer, NOT a demo/pilot ask; the receipt is the proof,
-                # so no meeting is required to say yes. The call (if any) comes later.
-                "{Want in|Worth a look}? I'll send a receipt, not a pitch.\n\nSid"
-            ),
+            "body": ("{{icebreaker}}\n\nI could take one small ticket and send back "
+                     "the pull request. Want to pick one?"),
         },
-        {  # touch 2 — same thread, NEW angle: the described receipt (how it works)
+        {  # touch 2: same thread, what counts as small
             "subject": "",
-            "body": (
-                "One more thing, {{first_name}}. The 20 second version of how it "
-                "works:\n\n"
-                "You point it at a repo, say what you want changed, and it comes back "
-                "with a PR you'd actually merge. Tests included, plus a short note on "
-                "what it touched. Nothing to sit and watch.\n\n"
-                "Want me to run it on one of your repos?\n\nSid"
-            ),
+            "body": ("Something small is fine, like a broken form or a bug nobody gets "
+                     "to. You'd look it over before anything goes live. Is there one on "
+                     "your list?"),
         },
-        {  # touch 3 — same thread, peer proof + the accountability term
+        {  # touch 3: same thread, no risk in saying yes
             "subject": "",
-            "body": (
-                "Last useful thing I'll send. I ran it on a {comparable|similar} "
-                "agency's repo last week and it shipped a working PR first pass, no "
-                "edits from them.\n\n"
-                "If it doesn't clear the bar on yours, you owe me nothing and I'll "
-                "tell you so myself. Still worth a look?\n\nSid"
-            ),
+            "body": ("If you don't like what I send back, just close it and that's the "
+                     "end of it. Would a small bug or a missing test be easier to start "
+                     "with?"),
         },
-        {  # touch 4 — breakup, permission-to-close, zero pressure, no link
+        {  # touch 4: breakup, zero pressure, no link
             "subject": "",
-            "body": (
-                "I'll close this out, {{first_name}}. Timing's probably off and "
-                "that's fine.\n\n"
-                "If agent written PRs ever get useful to you, just reply here and "
-                "I'll pick it back up.\n\nSid"
-            ),
+            "body": ("I'll leave it here, {{first_name}}. If a small ticket ever gets "
+                     "stuck, reply to this and I'll pick it up."),
         },
     ]
     for i, s in enumerate(steps):
@@ -197,7 +171,7 @@ def render_preview(step: dict, lead: dict) -> dict:
     """Fill merge tags + collapse spintax to the first option so the digest shows
     the ACTUAL first email the prospect would get. Preview only."""
     subj = _fill(step.get("subject") or "", lead)
-    body = _fill(step.get("body") or "", lead).replace(_UNSUB, "unsubscribe")
+    body = _fill(step.get("body") or "", lead)
     return {"subject": subj or "(same thread)", "body": body}
 
 
@@ -312,6 +286,27 @@ def lint_copy(subject: str, icebreaker: str, first: str = "", company: str = "")
     if _links(ice):
         v.append("link in cold copy")  # links belong in the WARM reply only
     return v
+
+
+_MIN_BATCH = 5  # in a smaller batch, a chance match between two lines is already "most"
+
+
+def phrases(text: str) -> set[str]:
+    """Every two-word phrase in the text, lowercased."""
+    words = re.findall(r"[a-z0-9']+", (text or "").lower().replace("\u2019", "'"))
+    return {" ".join(pair) for pair in zip(words, words[1:])}
+
+
+def shared_phrases(icebreakers: list[str]) -> set[str]:
+    """Two-word phrases found in more than half of a batch of openers. Each line
+    can pass lint_copy alone and the batch still read as one template, which is
+    what mail filters match on."""
+    if len(icebreakers) < _MIN_BATCH:
+        return set()
+    seen: Counter[str] = Counter()
+    for ice in icebreakers:
+        seen.update(phrases(ice))
+    return {p for p, n in seen.items() if n > len(icebreakers) / 2}
 
 
 def lint_warm(body: str) -> list[str]:

@@ -18,7 +18,8 @@ from sqlalchemy import select
 from sqlalchemy.engine import Engine
 
 from .copy import (clean_company, default_sequence, icebreaker_from_hook,
-                   lint_copy, lint_warm, render_preview, subject_hook)
+                   lint_copy, lint_warm, phrases, render_preview, shared_phrases,
+                   subject_hook)
 from .ingest import import_apollo_people, stamp_verified
 from .research import top_hook
 from .schema import campaign as campaign_t
@@ -94,16 +95,19 @@ def recopy_drafts(engine: Engine, config: dict, *, icebreaker_fn=None,
     provider spend. Reconstructs each candidate's evidence from the enrichment
     store (person.company_id -> company.enrichment) so the LLM copy step has the
     same signals draft_run had, then reruns build_enroll_payload and overwrites
-    payload. Used to upgrade drafts created before the copy step changed."""
-    provider_ref = config["campaign"].get("provider_ref")
+    payload. Used to upgrade drafts created before the copy step changed. The
+    provider campaign comes from the draft's own campaign row, as in draft_run:
+    the config may not name one, and "dry" would point a real lead at nothing."""
     with engine.connect() as conn:
         rows = conn.execute(
-            select(digest_item.c.item_no, digest_item.c.person_id, digest_item.c.payload)
+            select(digest_item.c.item_no, digest_item.c.person_id, digest_item.c.payload,
+                   campaign_t.c.provider_ref)
+            .outerjoin(campaign_t, campaign_t.c.id == digest_item.c.campaign_id)
             .where(digest_item.c.workspace_id == workspace_id,
                    digest_item.c.kind == "enroll", digest_item.c.status == "draft")
         ).all()
     updated: list[int] = []
-    for item_no, person_id, payload in rows:
+    for item_no, person_id, payload, provider_ref in rows:
         # one transaction per item: the LLM call is slow, so don't hold a DB txn
         # open across it, and let partial progress survive a mid-run stop.
         with engine.begin() as conn:
@@ -137,10 +141,23 @@ def lint_payload(kind: str, payload: dict) -> list[str]:
     return []
 
 
+def _opener(kind: str, payload: dict) -> str:
+    """The cold opener of one draft; empty for any other kind."""
+    if kind != "enroll":
+        return ""
+    return (((payload or {}).get("lead") or {}).get("custom_fields") or {}).get("icebreaker") or ""
+
+
+def batch_phrases(items: list[tuple[str, dict]]) -> set[str]:
+    """Phrases that most of these (kind, payload) drafts' cold openers share."""
+    return shared_phrases([o for o in (_opener(k, p) for k, p in items) if o])
+
+
 def lint_pending_drafts(engine: Engine, workspace_id: str = "default") -> list[tuple]:
     """The gate: lint every PENDING draft's stored copy. Returns (item_no,
-    [violations]) per offending draft. Used by `zerocrm lint-drafts`, the digest
-    send gate, and the test suite so a bad line can't sit undetected in the queue."""
+    [violations]) per offending draft, a phrase most of the batch shares included.
+    Used by `zerocrm lint-drafts`, `recopy` and the test suite so a bad line can't
+    sit undetected in the queue."""
     out: list[tuple] = []
     with engine.connect() as conn:
         rows = conn.execute(
@@ -148,8 +165,11 @@ def lint_pending_drafts(engine: Engine, workspace_id: str = "default") -> list[t
             .where(digest_item.c.workspace_id == workspace_id,
                    digest_item.c.status == "draft")
         ).all()
+    shared = batch_phrases([(kind, payload) for _, kind, payload in rows])
     for item_no, kind, payload in rows:
         violations = lint_payload(kind, payload)
+        violations += [f"most of the batch says {p!r}"
+                       for p in sorted(shared & phrases(_opener(kind, payload)))]
         if violations:
             out.append((item_no, violations))
     return out

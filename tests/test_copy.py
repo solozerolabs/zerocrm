@@ -14,7 +14,16 @@ def test_sequence_shape_and_cadence():
     assert steps[0]["subject"] and steps[1]["subject"] == ""       # follow-ups thread
     assert "{{icebreaker}}" in steps[0]["body"]                    # per-lead slot
     assert "{{subject_hook}}" in steps[0]["subject"]               # per-lead subject
-    assert all("{{unsubscribe_link}}" in s["body"] for s in steps) # opt-out every send
+    # the opt-out is the campaign's own setting; this tag renders empty in a body
+    assert not any("unsubscribe" in s["body"].lower() for s in steps)
+    assert all(s["body"].endswith("\n\nSid\n\n[POSTAL ADDRESS REQUIRED]") for s in steps)
+
+
+def test_sequence_asks_for_one_small_ticket_and_drops_the_old_pitch():
+    bodies = [s["body"] for s in default_sequence()]
+    assert "one small ticket and send back the pull request" in bodies[0]
+    for old in ("Syndai turns a prompt", "receipt", "last week", "owe me nothing"):
+        assert not any(old in b for b in bodies), old
 
 
 def test_copy_is_slop_free():
@@ -78,7 +87,7 @@ def test_render_preview_fills_merges_and_collapses_spintax():
     assert p["subject"] == "your next.js builds"
     assert "{{" not in p["body"] and "{{" not in p["subject"]      # merges filled
     assert "|" not in p["subject"]                                 # spintax collapsed
-    assert "unsubscribe" in p["body"] and "{{unsubscribe_link}}" not in p["body"]
+    assert "unsubscribe" not in p["body"]
 
 
 def test_warm_reply_windows_booking_and_no_slop():
@@ -145,3 +154,12 @@ def test_strip_leading_name():
     assert strip_leading_name("Edgar, saw acme", "Edgar") == "saw acme"
     assert strip_leading_name("edgar: saw acme", "Edgar") == "saw acme"
     assert strip_leading_name("saw acme", "Edgar") == "saw acme"   # no leak, untouched
+
+
+def test_shared_phrases_flags_what_most_of_a_batch_says():
+    from zerocrm.copy import shared_phrases
+    stock = [f"building {x} probably means small fixes wait" for x in ("a", "b", "c")]
+    varied = ["what happens to small tickets in a busy week?", "flutter and java are a lot to keep up"]
+    assert "probably means" in shared_phrases(stock + varied)      # 3 of 5
+    assert shared_phrases(stock[:2] + varied + ["who picks up bugs after launch?"]) == set()  # 2 of 5
+    assert shared_phrases(stock) == set()                          # too few to call a batch

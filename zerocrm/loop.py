@@ -27,7 +27,7 @@ _MIDS_KEY = "digest_mids"
 
 
 def send_pending_digest(engine: Engine, config: dict, subject_prefix: str = "[zerocrm]") -> str | None:
-    from .draft_run import lint_payload
+    from .draft_run import batch_phrases, lint_payload
     from .warmup import pop_notices
     notices = pop_notices(engine)
     with engine.connect() as conn:
@@ -44,6 +44,13 @@ def send_pending_digest(engine: Engine, config: dict, subject_prefix: str = "[ze
                         for it in held)
         notices = list(notices) + [f"{len(held)} draft(s) HELD by the copy gate — "
                                    f"run `zerocrm recopy` to fix: {bad}"]
+    # A phrase most of the batch shares is told, not held: no single draft is at
+    # fault, and the deterministic floor shares one by design.
+    shared = batch_phrases([(it["kind"], it["payload"]) for it in items])
+    if shared:
+        said = ", ".join(f"'{p}'" for p in sorted(shared))
+        notices = list(notices) + [f"Most of these openers say {said}. Mail filters can "
+                                   "read that as one template. Reword some before you approve."]
     if not items and not notices:
         return None  # nothing to say today
     header = ""
